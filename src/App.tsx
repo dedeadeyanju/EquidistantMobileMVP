@@ -1093,8 +1093,8 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-dvh justify-center bg-[#0e0c0a]">
-      <div className="relative flex h-full w-full max-w-[560px] flex-col overflow-hidden bg-[var(--color-charcoal)] sm:border-x sm:border-[var(--color-line)]">
+    <div className="flex h-dvh items-center justify-center bg-[#0e0c0a] sm:p-8">
+      <div className="relative flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-[var(--color-charcoal)] sm:h-[min(844px,calc(100dvh-4rem))] sm:rounded-[36px] sm:border sm:border-[var(--color-line)] sm:shadow-[0_30px_80px_-28px_rgba(0,0,0,0.9)]">
         <div className="relative h-full w-full">
           {screen === 'home' && (
             <HomeScreen
