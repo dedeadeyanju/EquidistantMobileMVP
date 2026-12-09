@@ -1,0 +1,88 @@
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Brand palette — warm charcoal ground + coral accent */
+  --color-ink: #17130f;          /* deepest ground */
+  --color-charcoal: #1f1a15;     /* app background */
+  --color-surface: #29231d;      /* raised cards / sheets */
+  --color-surface-2: #322a22;    /* inset fields */
+  --color-line: #3c332a;         /* hairline borders */
+  --color-coral: #ff6a4d;        /* primary accent */
+  --color-coral-soft: #ff8a72;
+  --color-cream: #f4ede4;        /* primary text */
+  --color-fog: #b8ab9c;          /* secondary text */
+  --color-ash: #7d7266;          /* muted text */
+  --color-gold: #f2b84b;         /* ratings */
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: #0e0c0a;
+  color: var(--color-cream);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Hide scrollbars until scrolling */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes exy-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes exy-sheet {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes exy-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes exy-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
