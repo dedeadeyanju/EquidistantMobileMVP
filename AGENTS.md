@@ -1,6 +1,6 @@
-# figma-make-app
+# EquidistantXY
 
-React + Vite + Tailwind CSS project running inside Figma Make.
+React + Vite + Tailwind CSS project. The scaffold was created in Figma Make.
 
 ## Development Server
 

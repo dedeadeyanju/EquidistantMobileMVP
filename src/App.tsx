@@ -1,4 +1,5 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { PlaceCandidate, SearchFailure, SearchSuccess, Venue } from './searchTypes'
 
 /* ------------------------------------------------------------------ */
 /*  Icons                                                              */
@@ -95,82 +96,45 @@ const External = ({ className, size = 15 }: IconProps) => (
 /*  Data                                                               */
 /* ------------------------------------------------------------------ */
 
-type Venue = {
-  name: string
-  type: 'Café' | 'Coworking'
-  rating: number
-  reviews: number
-  address: string
-  distance: string
-  fromYou: number
-  fromThem: number
-  blurb: string
-}
-
-const VENUES: Venue[] = [
-  {
-    name: 'Rosslyn Coffee',
-    type: 'Café',
-    rating: 4.9,
-    reviews: 1284,
-    address: '78 Queen Victoria St, EC4N',
-    distance: '0.2 mi from midpoint',
-    fromYou: 24,
-    fromThem: 26,
-    blurb: 'Award-winning espresso bar with a calm counter and quick pours — a City favourite for a focused catch-up.',
-  },
-  {
-    name: 'WatchHouse',
-    type: 'Coworking',
-    rating: 4.8,
-    reviews: 942,
-    address: '199 Tower Bridge Rd, SE1',
-    distance: '0.3 mi from midpoint',
-    fromYou: 22,
-    fromThem: 27,
-    blurb: 'Spacious, laptop-friendly rooms with strong wifi and plenty of power. Built for long, comfortable meetings.',
-  },
-  {
-    name: 'Notes Coffee',
-    type: 'Café',
-    rating: 4.7,
-    reviews: 611,
-    address: '31 St Martin’s Ln, WC2N',
-    distance: '0.4 mi from midpoint',
-    fromYou: 25,
-    fromThem: 24,
-    blurb: 'Bright all-day café pouring seasonal beans, with wine after five if the meeting runs long.',
-  },
-  {
-    name: 'Uncommon',
-    type: 'Coworking',
-    rating: 4.6,
-    reviews: 358,
-    address: '34 Liverpool St, EC2M',
-    distance: '0.5 mi from midpoint',
-    fromYou: 27,
-    fromThem: 23,
-    blurb: 'Plant-filled members’ lounge with day passes, meeting nooks and a barista on hand all day.',
-  },
-  {
-    name: 'The Hoxton',
-    type: 'Café',
-    rating: 4.6,
-    reviews: 2103,
-    address: '81 Great Eastern St, EC2A',
-    distance: '0.6 mi from midpoint',
-    fromYou: 28,
-    fromThem: 25,
-    blurb: 'Buzzy lobby you can sit in for hours — sofas, tables and coffee, no reservation needed.',
-  },
-]
-
 const SUGGESTIONS = [
   { name: 'Canary Wharf', sub: 'Docklands · E14' },
   { name: 'Liverpool Street Station', sub: 'City of London · EC2M' },
   { name: 'London Bridge', sub: 'Southwark · SE1' },
   { name: 'King’s Cross Station', sub: 'Camden · N1C' },
 ]
+
+type RecentSearch = { you: string; them: string; at: number }
+
+type Notice =
+  | { kind: 'message'; message: string }
+  | { kind: 'ambiguous'; field: 'you' | 'them'; message: string; candidates: PlaceCandidate[] }
+
+const RECENT_KEY = 'equidistant.recent.v1'
+
+function loadRecent(): RecentSearch[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item): item is RecentSearch => {
+        if (!item || typeof item !== 'object') return false
+        const row = item as RecentSearch
+        return typeof row.you === 'string' && typeof row.them === 'string'
+      })
+      .slice(0, 8)
+  } catch {
+    return []
+  }
+}
+
+function saveRecent(you: string, them: string) {
+  const next = [
+    { you, them, at: Date.now() },
+    ...loadRecent().filter((item) => item.you.toLowerCase() !== you.toLowerCase() || item.them.toLowerCase() !== them.toLowerCase()),
+  ].slice(0, 8)
+  localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+  return next
+}
 
 /* ------------------------------------------------------------------ */
 /*  Small shared pieces                                                */
@@ -313,23 +277,34 @@ function HomeScreen({
   setYou,
   setThem,
   onSearch,
+  onSwap,
   onNav,
+  searching,
+  notice,
+  onPick,
+  recents,
+  onRerun,
 }: {
   you: string
   them: string
   setYou: (v: string) => void
   setThem: (v: string) => void
   onSearch: () => void
+  onSwap: () => void
   onNav: (t: Tab) => void
+  searching: boolean
+  notice: Notice | null
+  onPick: (field: 'you' | 'them', candidate: PlaceCandidate) => void
+  recents: RecentSearch[]
+  onRerun: (search: RecentSearch) => void
 }) {
   const [activeField, setActiveField] = useState<null | 'you' | 'them'>(null)
-
-  const swap = () => {
-    setYou(them)
-    setThem(you)
-  }
-
   const canSearch = you.trim() && them.trim()
+  const suggestionQuery = (activeField === 'you' ? you : them).trim().toLowerCase()
+  const matches = SUGGESTIONS.filter((item) => {
+    if (!suggestionQuery) return true
+    return item.name.toLowerCase().includes(suggestionQuery) || item.sub.toLowerCase().includes(suggestionQuery)
+  })
 
   return (
     <div className="flex h-full flex-col">
@@ -368,7 +343,7 @@ function HomeScreen({
           <div className="relative">
             <div className="absolute right-4 top-1/2 z-10 -translate-y-1/2">
               <button
-                onClick={swap}
+                onClick={onSwap}
                 aria-label="Swap locations"
                 className="flex h-9 w-9 items-center justify-center rounded-full border border-[#e4dacd] bg-white text-[#1f1a15] shadow-sm transition-transform active:rotate-180"
               >
@@ -388,9 +363,9 @@ function HomeScreen({
           />
 
           {/* Autocomplete panel (location search state) */}
-          {activeField && (
+          {activeField && !searching && notice?.kind !== 'ambiguous' && matches.length > 0 && (
             <div className="mt-3 overflow-hidden rounded-2xl border border-[#eadfd0] bg-white" style={{ animation: 'exy-fade 0.18s ease both' }}>
-              {SUGGESTIONS.map((s, i) => (
+              {matches.map((s, i) => (
                 <button
                   key={s.name}
                   onClick={() => {
@@ -415,14 +390,48 @@ function HomeScreen({
 
           <button
             onClick={onSearch}
-            disabled={!canSearch}
+            disabled={!canSearch || searching}
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--color-coral)] py-3.5 text-[15px] font-semibold text-[#2a0f08] transition-all disabled:opacity-40"
-            style={{ boxShadow: canSearch ? '0 12px 26px -10px rgba(255,106,77,0.7)' : 'none' }}
+            style={{ boxShadow: canSearch && !searching ? '0 12px 26px -10px rgba(255,106,77,0.7)' : 'none' }}
           >
             <Search size={17} className="text-[#2a0f08]" />
-            Find a fair place
+            {searching ? 'Finding a fair place…' : 'Find a fair place'}
           </button>
+          {searching && (
+            <p className="mt-3 text-center text-[12px] leading-relaxed text-[#8a7c6c]">
+              Checking public transport from both locations…
+            </p>
+          )}
         </div>
+
+        {notice && (
+          <div className="mt-4">
+            <div className="rounded-2xl border border-[rgba(255,106,77,0.25)] bg-[rgba(255,106,77,0.07)] px-4 py-3 text-[13px] leading-relaxed text-[var(--color-cream)]">
+              {notice.message}
+            </div>
+            {notice.kind === 'ambiguous' && (
+              <div className="mt-2 overflow-hidden rounded-2xl border border-[var(--color-line)]">
+                {notice.candidates.map((candidate, index) => (
+                  <button
+                    key={`${candidate.lat},${candidate.lng}`}
+                    onClick={() => {
+                      setActiveField(null)
+                      onPick(notice.field, candidate)
+                    }}
+                    className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--color-surface)] ${
+                      index > 0 ? 'border-t border-[var(--color-line)]' : ''
+                    }`}
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-2)] text-[var(--color-fog)]">
+                      <Pin size={15} />
+                    </span>
+                    <span className="min-w-0 truncate text-[14px] font-medium text-[var(--color-cream)]">{candidate.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Recent searches — quiet empty state */}
         <div className="mt-10">
@@ -430,13 +439,17 @@ function HomeScreen({
             <Clock size={15} />
             <h2 className="font-mono text-[11px] uppercase tracking-[0.18em]">Recent searches</h2>
           </div>
-          <div className="mt-3 rounded-2xl border border-dashed border-[var(--color-line)] px-5 py-8 text-center">
-            <p className="text-[13px] leading-relaxed text-[var(--color-ash)]">
-              No searches yet. Your fair meeting spots
-              <br />
-              will show up here.
-            </p>
-          </div>
+          {recents.length === 0 ? (
+            <div className="mt-3 rounded-2xl border border-dashed border-[var(--color-line)] px-5 py-8 text-center">
+              <p className="text-[13px] leading-relaxed text-[var(--color-ash)]">
+                No searches yet. Your fair meeting spots
+                <br />
+                will show up here.
+              </p>
+            </div>
+          ) : (
+            <RecentList items={recents} onRerun={onRerun} searching={searching} />
+          )}
         </div>
       </div>
 
@@ -495,16 +508,22 @@ function Field({
 function ResultsScreen({
   you,
   them,
+  venues,
+  departureLabel,
+  emptyReason,
   onBack,
   onOpen,
 }: {
   you: string
   them: string
+  venues: Venue[]
+  departureLabel: string
+  emptyReason: 'no_places' | 'no_routes' | null
   onBack: () => void
   onOpen: (v: Venue) => void
 }) {
   const [filter, setFilter] = useState<'All' | 'Cafés' | 'Coworking'>('All')
-  const list = VENUES.filter((v) =>
+  const list = venues.filter((v) =>
     filter === 'All' ? true : filter === 'Cafés' ? v.type === 'Café' : v.type === 'Coworking',
   )
 
@@ -527,7 +546,7 @@ function ResultsScreen({
               <span className="truncate font-medium text-[var(--color-cream)]">{them || 'Their location'}</span>
             </div>
             <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--color-coral)]">
-              Places near the midpoint
+              Ranked by journey-time fairness
             </p>
           </div>
         </div>
@@ -536,6 +555,22 @@ function ResultsScreen({
       <div className="flex-1 overflow-y-auto px-5 pb-8 pt-4">
         <MapPreview from={you || 'You'} to={them || 'Them'} />
 
+        {venues.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-dashed border-[var(--color-line)] px-5 py-10 text-center">
+            <p className="text-[13px] leading-relaxed text-[var(--color-ash)]">
+              {emptyReason === 'no_routes'
+                ? 'Places are nearby, but public transport times were not available. Try again in a moment.'
+                : 'No cafés or coworking spaces near this midpoint. Try two other locations.'}
+            </p>
+            <button
+              onClick={onBack}
+              className="mt-4 rounded-full bg-[var(--color-coral)] px-5 py-2 text-[13px] font-semibold text-[#2a0f08]"
+            >
+              Try different locations
+            </button>
+          </div>
+        ) : (
+          <>
         {/* Filter chips */}
         <div className="mt-4 flex gap-2">
           {(['All', 'Cafés', 'Coworking'] as const).map((f) => {
@@ -560,13 +595,29 @@ function ResultsScreen({
         <p className="mt-4 text-[13px] text-[var(--color-ash)]">
           {list.length} fair {list.length === 1 ? 'place' : 'places'} found
         </p>
+        {departureLabel && (
+          <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--color-ash)]">
+            Public transport · depart {departureLabel}
+          </p>
+        )}
 
         {/* Venue cards */}
         <div className="mt-3 space-y-3">
+          {list.length === 0 && (
+            <p className="text-[13px] leading-relaxed text-[var(--color-ash)]">Nothing in this category. Try another filter.</p>
+          )}
           {list.map((v) => (
-            <button
-              key={v.name}
+            <div
+              key={v.id}
+              role="button"
+              tabIndex={0}
               onClick={() => onOpen(v)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onOpen(v)
+                }
+              }}
               className="block w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4 text-left transition-colors hover:border-[#4d4236]"
             >
               <div className="flex items-start justify-between gap-3">
@@ -574,7 +625,7 @@ function ResultsScreen({
                   <h3 className="truncate font-display text-[18px] font-medium text-[var(--color-cream)]">{v.name}</h3>
                   <div className="mt-1.5 flex items-center gap-2">
                     <TypeTag type={v.type} />
-                    <Rating value={v.rating} reviews={v.reviews} />
+                    {v.rating > 0 && <Rating value={v.rating} reviews={v.reviews > 0 ? v.reviews : undefined} />}
                   </div>
                 </div>
                 <span className="shrink-0 rounded-lg bg-[var(--color-surface-2)] px-2 py-1 font-mono text-[10px] text-[var(--color-fog)]">
@@ -589,14 +640,24 @@ function ResultsScreen({
                 <span className="font-mono text-[11px] text-[var(--color-ash)]">
                   ≈ {v.fromYou} min you · {v.fromThem} min them
                 </span>
-                <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--color-coral)]">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.open(v.mapsUrl, '_blank', 'noopener,noreferrer')
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--color-coral)]"
+                >
                   <Maps size={15} />
                   Open in Maps
-                </span>
+                </button>
               </div>
-            </button>
+            </div>
           ))}
         </div>
+          </>
+        )}
       </div>
     </div>
   )
@@ -621,7 +682,7 @@ function VenueSheet({ venue, onClose }: { venue: Venue; onClose: () => void }) {
             <h2 className="font-display text-[24px] font-medium leading-tight text-[var(--color-cream)]">{venue.name}</h2>
             <div className="mt-2 flex items-center gap-2">
               <TypeTag type={venue.type} />
-              <Rating value={venue.rating} reviews={venue.reviews} />
+              {venue.rating > 0 && <Rating value={venue.rating} reviews={venue.reviews > 0 ? venue.reviews : undefined} />}
             </div>
           </div>
         </div>
@@ -643,12 +704,16 @@ function VenueSheet({ venue, onClose }: { venue: Venue; onClose: () => void }) {
           </div>
           <p className="mt-2 text-[14px] leading-relaxed text-[var(--color-cream)]">
             Approx. <span className="font-semibold text-[var(--color-coral-soft)]">{venue.fromYou} min</span> from you and{' '}
-            <span className="font-semibold text-[var(--color-coral-soft)]">{venue.fromThem} min</span> from them — an even split
-            either side of the midpoint.
+            <span className="font-semibold text-[var(--color-coral-soft)]">{venue.fromThem} min</span> from them
+            {venue.fairness === 0 ? ' — the same journey time for both of you.' : ` — ${venue.fairness} min apart.`}
           </p>
         </div>
 
-        <button className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--color-coral)] py-3.5 text-[15px] font-semibold text-[#2a0f08] shadow-[0_12px_26px_-10px_rgba(255,106,77,0.7)]">
+        <button
+          type="button"
+          onClick={() => window.open(venue.mapsUrl, '_blank', 'noopener,noreferrer')}
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--color-coral)] py-3.5 text-[15px] font-semibold text-[#2a0f08] shadow-[0_12px_26px_-10px_rgba(255,106,77,0.7)]"
+        >
           <External size={16} className="text-[#2a0f08]" />
           Open in Google Maps
         </button>
@@ -787,29 +852,75 @@ function DarkField({
 /*  Screen: Recent (bonus tab target)                                 */
 /* ------------------------------------------------------------------ */
 
-function RecentScreen({ onNav }: { onNav: (t: Tab) => void }) {
+function RecentList({
+  items,
+  onRerun,
+  searching,
+}: {
+  items: RecentSearch[]
+  onRerun: (search: RecentSearch) => void
+  searching: boolean
+}) {
+  return (
+    <div className="mt-3 space-y-2">
+      {items.map((item) => (
+        <button
+          key={`${item.you}|${item.them}|${item.at}`}
+          disabled={searching}
+          onClick={() => onRerun(item)}
+          className="block w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-left transition-colors disabled:opacity-50"
+        >
+          <span className="flex items-center gap-2 text-[14px]">
+            <span className="min-w-0 truncate font-medium text-[var(--color-cream)]">{item.you}</span>
+            <span className="shrink-0 text-[var(--color-ash)]">↔</span>
+            <span className="min-w-0 truncate font-medium text-[var(--color-cream)]">{item.them}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function RecentScreen({
+  onNav,
+  recents,
+  onRerun,
+  searching,
+}: {
+  onNav: (t: Tab) => void
+  recents: RecentSearch[]
+  onRerun: (search: RecentSearch) => void
+  searching: boolean
+}) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto px-5 pb-8 pt-14">
         <Wordmark />
         <h1 className="mt-10 font-display text-[28px] font-medium text-[var(--color-cream)]">Recent</h1>
         <p className="mt-2 text-[14px] text-[var(--color-fog)]">Your past midpoint searches.</p>
-        <div className="mt-8 rounded-2xl border border-dashed border-[var(--color-line)] px-5 py-12 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-surface)] text-[var(--color-ash)]">
-            <Clock size={22} />
+        {recents.length === 0 ? (
+          <div className="mt-8 rounded-2xl border border-dashed border-[var(--color-line)] px-5 py-12 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-surface)] text-[var(--color-ash)]">
+              <Clock size={22} />
+            </div>
+            <p className="mt-3 text-[13px] leading-relaxed text-[var(--color-ash)]">
+              No recent searches yet.
+              <br />
+              Find a fair place to get started.
+            </p>
+            <button
+              onClick={() => onNav('home')}
+              className="mt-4 rounded-full bg-[var(--color-coral)] px-5 py-2 text-[13px] font-semibold text-[#2a0f08]"
+            >
+              Start a search
+            </button>
           </div>
-          <p className="mt-3 text-[13px] leading-relaxed text-[var(--color-ash)]">
-            No recent searches yet.
-            <br />
-            Find a fair place to get started.
-          </p>
-          <button
-            onClick={() => onNav('home')}
-            className="mt-4 rounded-full bg-[var(--color-coral)] px-5 py-2 text-[13px] font-semibold text-[#2a0f08]"
-          >
-            Start a search
-          </button>
-        </div>
+        ) : (
+          <>
+            {searching && <p className="mt-4 text-[13px] text-[var(--color-ash)]">Finding a fair place…</p>}
+            <RecentList items={recents} onRerun={onRerun} searching={searching} />
+          </>
+        )}
       </div>
       <BottomNav active="recent" onChange={onNav} />
     </div>
@@ -826,9 +937,111 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('home')
   const [you, setYou] = useState('Canary Wharf')
   const [them, setThem] = useState('King’s Cross Station')
+  const [youPin, setYouPin] = useState<PlaceCandidate | null>(null)
+  const [themPin, setThemPin] = useState<PlaceCandidate | null>(null)
   const [openVenue, setOpenVenue] = useState<Venue | null>(null)
+  const [venues, setVenues] = useState<Venue[]>([])
+  const [departureLabel, setDepartureLabel] = useState('')
+  const [emptyReason, setEmptyReason] = useState<'no_places' | 'no_routes' | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const [recents, setRecents] = useState<RecentSearch[]>(() => loadRecent())
+  const [searchId, setSearchId] = useState(0)
+  const requestRef = useRef(0)
 
   const nav = (t: Tab) => setScreen(t)
+
+  const updateYou = (value: string) => {
+    setYou(value)
+    setYouPin(null)
+    setNotice(null)
+  }
+
+  const updateThem = (value: string) => {
+    setThem(value)
+    setThemPin(null)
+    setNotice(null)
+  }
+
+  const swap = () => {
+    setYou(them)
+    setThem(you)
+    setYouPin(themPin)
+    setThemPin(youPin)
+    setNotice(null)
+  }
+
+  const pick = (field: 'you' | 'them', candidate: PlaceCandidate) => {
+    if (field === 'you') {
+      setYou(candidate.label)
+      setYouPin(candidate)
+    } else {
+      setThem(candidate.label)
+      setThemPin(candidate)
+    }
+    setNotice(null)
+  }
+
+  const runSearch = async (fromText: string, toText: string, pins: { from: PlaceCandidate | null; to: PlaceCandidate | null }) => {
+    const fromQuery = fromText.trim()
+    const toQuery = toText.trim()
+    if (!fromQuery || !toQuery || searching) return
+    const id = ++requestRef.current
+    setSearching(true)
+    setNotice(null)
+    setOpenVenue(null)
+    try {
+      const response = await fetch('/api/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: pins.from?.label === fromQuery ? { query: fromQuery, lat: pins.from.lat, lng: pins.from.lng, label: pins.from.label } : { query: fromQuery },
+          to: pins.to?.label === toQuery ? { query: toQuery, lat: pins.to.lat, lng: pins.to.lng, label: pins.to.label } : { query: toQuery },
+        }),
+      })
+      const body = (await response.json().catch(() => null)) as SearchSuccess | SearchFailure | null
+      if (id !== requestRef.current) return
+      if (!response.ok || !body || 'error' in body) {
+        const failure = body && 'error' in body ? body : null
+        if (failure?.error === 'ambiguous' && failure.field && failure.candidates) {
+          setNotice({
+            kind: 'ambiguous',
+            field: failure.field === 'from' ? 'you' : 'them',
+            message: failure.message,
+            candidates: failure.candidates,
+          })
+        } else {
+          setNotice({ kind: 'message', message: failure?.message || 'Something went wrong. Try again.' })
+        }
+        setScreen('home')
+        return
+      }
+      setYou(body.from.label)
+      setThem(body.to.label)
+      setYouPin(body.from)
+      setThemPin(body.to)
+      setVenues(body.venues)
+      setDepartureLabel(body.departureLabel)
+      setEmptyReason(body.emptyReason)
+      setRecents(saveRecent(body.from.label, body.to.label))
+      setSearchId((value) => value + 1)
+      setScreen((current) => (current === 'recommend' ? current : 'results'))
+    } catch {
+      if (id !== requestRef.current) return
+      setNotice({ kind: 'message', message: 'Could not reach the search service. Check that the dev server is running.' })
+      setScreen('home')
+    } finally {
+      if (id === requestRef.current) setSearching(false)
+    }
+  }
+
+  const rerun = (search: RecentSearch) => {
+    setYou(search.you)
+    setThem(search.them)
+    setYouPin(null)
+    setThemPin(null)
+    void runSearch(search.you, search.them, { from: null, to: null })
+  }
 
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-[#0e0c0a] p-0 sm:p-6">
@@ -850,17 +1063,32 @@ export default function App() {
             <HomeScreen
               you={you}
               them={them}
-              setYou={setYou}
-              setThem={setThem}
-              onSearch={() => setScreen('results')}
+              setYou={updateYou}
+              setThem={updateThem}
+              onSearch={() => void runSearch(you, them, { from: youPin, to: themPin })}
+              onSwap={swap}
               onNav={nav}
+              searching={searching}
+              notice={notice}
+              onPick={pick}
+              recents={recents}
+              onRerun={rerun}
             />
           )}
           {screen === 'results' && (
-            <ResultsScreen you={you} them={them} onBack={() => setScreen('home')} onOpen={setOpenVenue} />
+            <ResultsScreen
+              key={searchId}
+              you={you}
+              them={them}
+              venues={venues}
+              departureLabel={departureLabel}
+              emptyReason={emptyReason}
+              onBack={() => setScreen('home')}
+              onOpen={setOpenVenue}
+            />
           )}
           {screen === 'recommend' && <RecommendScreen onNav={nav} />}
-          {screen === 'recent' && <RecentScreen onNav={nav} />}
+          {screen === 'recent' && <RecentScreen onNav={nav} recents={recents} onRerun={rerun} searching={searching} />}
 
           {openVenue && <VenueSheet venue={openVenue} onClose={() => setOpenVenue(null)} />}
         </div>

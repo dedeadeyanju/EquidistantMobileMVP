@@ -1,4 +1,5 @@
 {
+  "title": "EquidistantXY",
   "description": "Find fair, convenient meeting spots in London by entering two locations and discovering cafés and coworking spaces near their geographic midpoint.",
   "robots": {
     "index": false
