@@ -19,6 +19,20 @@ export type LatLng = { lat: number; lng: number }
 
 export type PlaceCandidate = LatLng & { label: string }
 
+export type AddressSuggestion = {
+  label: string
+  mainText: string
+  secondaryText: string
+  placeId: string
+}
+
+export type ChosenLocation = {
+  label: string
+  placeId?: string
+  lat?: number
+  lng?: number
+}
+
 export type SearchSuccess = {
   from: PlaceCandidate
   to: PlaceCandidate

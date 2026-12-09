@@ -1,5 +1,5 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { PlaceCandidate, SearchFailure, SearchSuccess, Venue } from './searchTypes'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { AddressSuggestion, ChosenLocation, PlaceCandidate, SearchFailure, SearchSuccess, Venue } from './searchTypes'
 
 /* ------------------------------------------------------------------ */
 /*  Icons                                                              */
@@ -95,13 +95,6 @@ const External = ({ className, size = 15 }: IconProps) => (
 /* ------------------------------------------------------------------ */
 /*  Data                                                               */
 /* ------------------------------------------------------------------ */
-
-const SUGGESTIONS = [
-  { name: 'Canary Wharf', sub: 'Docklands · E14' },
-  { name: 'Liverpool Street Station', sub: 'City of London · EC2M' },
-  { name: 'London Bridge', sub: 'Southwark · SE1' },
-  { name: 'King’s Cross Station', sub: 'Camden · N1C' },
-]
 
 type RecentSearch = { you: string; them: string; at: number }
 
@@ -237,7 +230,7 @@ function BottomNav({ active, onChange }: { active: Tab; onChange: (t: Tab) => vo
     { key: 'recommend', label: 'Recommend', icon: <Sparkle size={20} /> },
   ]
   return (
-    <nav className="border-t border-[var(--color-line)] bg-[rgba(23,19,15,0.92)] px-6 pb-6 pt-3 backdrop-blur-md">
+    <nav className="border-t border-[var(--color-line)] bg-[rgba(23,19,15,0.92)] px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-md">
       <div className="flex items-center justify-between">
         {items.map((it) => {
           const on = active === it.key
@@ -282,6 +275,7 @@ function HomeScreen({
   searching,
   notice,
   onPick,
+  onSuggest,
   recents,
   onRerun,
 }: {
@@ -295,20 +289,46 @@ function HomeScreen({
   searching: boolean
   notice: Notice | null
   onPick: (field: 'you' | 'them', candidate: PlaceCandidate) => void
+  onSuggest: (field: 'you' | 'them', suggestion: AddressSuggestion) => void
   recents: RecentSearch[]
   onRerun: (search: RecentSearch) => void
 }) {
   const [activeField, setActiveField] = useState<null | 'you' | 'them'>(null)
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([])
+  const [lookingUp, setLookingUp] = useState(false)
   const canSearch = you.trim() && them.trim()
-  const suggestionQuery = (activeField === 'you' ? you : them).trim().toLowerCase()
-  const matches = SUGGESTIONS.filter((item) => {
-    if (!suggestionQuery) return true
-    return item.name.toLowerCase().includes(suggestionQuery) || item.sub.toLowerCase().includes(suggestionQuery)
-  })
+  const suggestionQuery = (activeField === 'you' ? you : them).trim()
+
+  useEffect(() => {
+    if (!activeField || searching || suggestionQuery.length < 2) {
+      setSuggestions([])
+      setLookingUp(false)
+      return
+    }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      setLookingUp(true)
+      void fetch(`/api/suggest?q=${encodeURIComponent(suggestionQuery)}`, { signal: controller.signal })
+        .then(async (response) => {
+          const body = (await response.json().catch(() => null)) as { suggestions?: AddressSuggestion[] } | null
+          if (!controller.signal.aborted) setSuggestions(body?.suggestions ?? [])
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSuggestions([])
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLookingUp(false)
+        })
+    }, 280)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [activeField, searching, suggestionQuery])
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto px-5 pb-6 pt-14">
+      <div className="flex-1 overflow-y-auto px-5 pb-6 pt-8">
         <div className="flex items-center justify-between">
           <Wordmark />
           <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--color-ash)]">London</span>
@@ -363,25 +383,28 @@ function HomeScreen({
           />
 
           {/* Autocomplete panel (location search state) */}
-          {activeField && !searching && notice?.kind !== 'ambiguous' && matches.length > 0 && (
+          {activeField && !searching && notice?.kind !== 'ambiguous' && (suggestions.length > 0 || lookingUp) && (
             <div className="mt-3 overflow-hidden rounded-2xl border border-[#eadfd0] bg-white" style={{ animation: 'exy-fade 0.18s ease both' }}>
-              {matches.map((s, i) => (
+              {lookingUp && suggestions.length === 0 && (
+                <p className="px-3.5 py-3 font-mono text-[11px] text-[#a89a88]">Looking up London addresses…</p>
+              )}
+              {suggestions.map((suggestion, index) => (
                 <button
-                  key={s.name}
+                  key={suggestion.placeId}
                   onClick={() => {
-                    activeField === 'you' ? setYou(s.name) : setThem(s.name)
+                    onSuggest(activeField, suggestion)
                     setActiveField(null)
                   }}
                   className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[#faf5ee] ${
-                    i > 0 ? 'border-t border-[#f0e7db]' : ''
+                    index > 0 ? 'border-t border-[#f0e7db]' : ''
                   }`}
                 >
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3ece2] text-[#8a7c6c]">
                     <Pin size={15} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block truncate text-[14px] font-medium text-[#1f1a15]">{s.name}</span>
-                    <span className="block truncate font-mono text-[11px] text-[#a89a88]">{s.sub}</span>
+                    <span className="block truncate text-[14px] font-medium text-[#1f1a15]">{suggestion.mainText}</span>
+                    <span className="block truncate font-mono text-[11px] text-[#a89a88]">{suggestion.secondaryText}</span>
                   </span>
                 </button>
               ))}
@@ -395,11 +418,11 @@ function HomeScreen({
             style={{ boxShadow: canSearch && !searching ? '0 12px 26px -10px rgba(255,106,77,0.7)' : 'none' }}
           >
             <Search size={17} className="text-[#2a0f08]" />
-            {searching ? 'Finding a fair place…' : 'Find a fair place'}
+            {searching ? 'Checking journey times…' : 'Find a fair place'}
           </button>
           {searching && (
             <p className="mt-3 text-center text-[12px] leading-relaxed text-[#8a7c6c]">
-              Checking public transport from both locations…
+              Checking public transport for places near the midpoint. This can take a moment.
             </p>
           )}
         </div>
@@ -530,7 +553,7 @@ function ResultsScreen({
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <div className="border-b border-[var(--color-line)] bg-[rgba(23,19,15,0.9)] px-5 pb-4 pt-12 backdrop-blur-md">
+      <div className="border-b border-[var(--color-line)] bg-[rgba(23,19,15,0.9)] px-5 pb-4 pt-8 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <button
             onClick={onBack}
@@ -732,7 +755,7 @@ function RecommendScreen({ onNav }: { onNav: (t: Tab) => void }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto px-5 pb-8 pt-14">
+      <div className="flex-1 overflow-y-auto px-5 pb-8 pt-8">
         <div className="flex items-center justify-between">
           <Wordmark />
           <span className="rounded-full border border-[var(--color-line)] px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--color-ash)]">
@@ -894,7 +917,7 @@ function RecentScreen({
 }) {
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto px-5 pb-8 pt-14">
+      <div className="flex-1 overflow-y-auto px-5 pb-8 pt-8">
         <Wordmark />
         <h1 className="mt-10 font-display text-[28px] font-medium text-[var(--color-cream)]">Recent</h1>
         <p className="mt-2 text-[14px] text-[var(--color-fog)]">Your past midpoint searches.</p>
@@ -917,7 +940,11 @@ function RecentScreen({
           </div>
         ) : (
           <>
-            {searching && <p className="mt-4 text-[13px] text-[var(--color-ash)]">Finding a fair place…</p>}
+            {searching && (
+              <p className="mt-4 text-[13px] leading-relaxed text-[var(--color-ash)]">
+                Checking public transport for places near the midpoint. This can take a moment.
+              </p>
+            )}
             <RecentList items={recents} onRerun={onRerun} searching={searching} />
           </>
         )}
@@ -928,17 +955,27 @@ function RecentScreen({
 }
 
 /* ------------------------------------------------------------------ */
-/*  App shell — phone frame + routing                                  */
+/*  App shell — centered web column                                    */
 /* ------------------------------------------------------------------ */
 
 type Screen = 'home' | 'results' | 'recommend' | 'recent'
+
+function locatedQuery(query: string, pin: ChosenLocation | null) {
+  if (!pin || pin.label !== query) return { query }
+  return {
+    query,
+    label: pin.label,
+    ...(pin.placeId ? { placeId: pin.placeId } : {}),
+    ...(typeof pin.lat === 'number' && typeof pin.lng === 'number' ? { lat: pin.lat, lng: pin.lng } : {}),
+  }
+}
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home')
   const [you, setYou] = useState('Canary Wharf')
   const [them, setThem] = useState('King’s Cross Station')
-  const [youPin, setYouPin] = useState<PlaceCandidate | null>(null)
-  const [themPin, setThemPin] = useState<PlaceCandidate | null>(null)
+  const [youPin, setYouPin] = useState<ChosenLocation | null>(null)
+  const [themPin, setThemPin] = useState<ChosenLocation | null>(null)
   const [openVenue, setOpenVenue] = useState<Venue | null>(null)
   const [venues, setVenues] = useState<Venue[]>([])
   const [departureLabel, setDepartureLabel] = useState('')
@@ -982,7 +1019,19 @@ export default function App() {
     setNotice(null)
   }
 
-  const runSearch = async (fromText: string, toText: string, pins: { from: PlaceCandidate | null; to: PlaceCandidate | null }) => {
+  const chooseSuggestion = (field: 'you' | 'them', suggestion: AddressSuggestion) => {
+    const chosen = { label: suggestion.label, placeId: suggestion.placeId }
+    if (field === 'you') {
+      setYou(suggestion.label)
+      setYouPin(chosen)
+    } else {
+      setThem(suggestion.label)
+      setThemPin(chosen)
+    }
+    setNotice(null)
+  }
+
+  const runSearch = async (fromText: string, toText: string, pins: { from: ChosenLocation | null; to: ChosenLocation | null }) => {
     const fromQuery = fromText.trim()
     const toQuery = toText.trim()
     if (!fromQuery || !toQuery || searching) return
@@ -995,8 +1044,8 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          from: pins.from?.label === fromQuery ? { query: fromQuery, lat: pins.from.lat, lng: pins.from.lng, label: pins.from.label } : { query: fromQuery },
-          to: pins.to?.label === toQuery ? { query: toQuery, lat: pins.to.lat, lng: pins.to.lng, label: pins.to.label } : { query: toQuery },
+          from: locatedQuery(fromQuery, pins.from),
+          to: locatedQuery(toQuery, pins.to),
         }),
       })
       const body = (await response.json().catch(() => null)) as SearchSuccess | SearchFailure | null
@@ -1044,20 +1093,8 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-[#0e0c0a] p-0 sm:p-6">
-      {/* iPhone frame */}
-      <div
-        className="relative flex h-[844px] max-h-screen w-[390px] flex-col overflow-hidden bg-[var(--color-charcoal)] sm:rounded-[44px] sm:border-[10px] sm:border-[#000] sm:shadow-[0_40px_100px_-30px_rgba(0,0,0,0.9)]"
-      >
-        {/* status bar */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-center justify-between px-7 pt-3 text-[12px] font-semibold text-[var(--color-cream)]">
-          <span className="font-mono">9:41</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px]">●●●</span>
-            <span className="text-[10px]">▮▮</span>
-          </div>
-        </div>
-
+    <div className="flex h-dvh justify-center bg-[#0e0c0a]">
+      <div className="relative flex h-full w-full max-w-[560px] flex-col overflow-hidden bg-[var(--color-charcoal)] sm:border-x sm:border-[var(--color-line)]">
         <div className="relative h-full w-full">
           {screen === 'home' && (
             <HomeScreen
@@ -1071,6 +1108,7 @@ export default function App() {
               searching={searching}
               notice={notice}
               onPick={pick}
+              onSuggest={chooseSuggestion}
               recents={recents}
               onRerun={rerun}
             />

@@ -1,4 +1,4 @@
-import type { LatLng, PlaceCandidate, SearchFailure, SearchSuccess, Venue, VenueCategory } from '../src/searchTypes'
+import type { AddressSuggestion, LatLng, PlaceCandidate, SearchFailure, SearchSuccess, Venue, VenueCategory } from '../src/searchTypes'
 import { createLimiter, formatMiles, inLondonBbox, londonDeparture, midpoint, milesBetween } from './geo'
 
 export type ApiKeys = {
@@ -12,6 +12,7 @@ type EndpointInput = {
   lat?: number
   lng?: number
   label?: string
+  placeId?: string
 }
 
 type SearchInput = {
@@ -43,6 +44,7 @@ type PlaceResult = {
 
 const cache = new Map<string, { exp: number; value: unknown }>()
 const recentHits: number[] = []
+const suggestHits: number[] = []
 const PRECISE = new Set(['ROOFTOP', 'RANGE_INTERPOLATED', 'GEOMETRIC_CENTER'])
 const FIELD_MASK = [
   'places.id',
@@ -142,6 +144,14 @@ async function resolveEndpoint(input: EndpointInput | undefined, field: 'from' |
 
   const query = typeof input.query === 'string' ? normalizeQuery(input.query) : ''
   const label = typeof input.label === 'string' ? normalizeQuery(input.label) : ''
+  const placeId = typeof input.placeId === 'string' ? input.placeId.trim() : ''
+  if (placeId && /^[A-Za-z0-9_-]{8,200}$/.test(placeId)) {
+    const located = (await geocodeByPlaceId(placeId, apiKey)).filter(isLondon)
+    if (located.length === 0) {
+      throw new SearchError({ error: 'not_found', field, message: 'Choose a place inside London.' })
+    }
+    return toCandidate(located[0])
+  }
   if (typeof input.lat === 'number' || typeof input.lng === 'number') {
     if (!Number.isFinite(input.lat) || !Number.isFinite(input.lng) || !inLondonBbox(input.lat!, input.lng!)) {
       throw new SearchError({ error: 'not_found', field, message: 'Choose a place inside London.' })
@@ -177,6 +187,92 @@ async function resolveEndpoint(input: EndpointInput | undefined, field: 'from' |
     field,
     message: `“${query}” matches more than one place in London. Choose one.`,
     candidates: london.slice(0, 5).map(toCandidate),
+  })
+}
+
+export async function suggestAddresses(input: string, apiKey: string): Promise<AddressSuggestion[]> {
+  if (!apiKey) {
+    throw new SearchError({
+      error: 'config',
+      message: 'Add GOOGLE_MAPS_API_KEY to .env, then restart the dev server.',
+    })
+  }
+  const query = normalizeQuery(input)
+  if (query.length < 2 || query.length > 120) return []
+  if (!allowSuggest()) return []
+
+  try {
+    return await cached(`suggest:${query.toLowerCase()}`, 10 * 60 * 1000, async () => {
+    const response = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+      method: 'POST',
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask':
+          'suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat',
+      },
+      body: JSON.stringify({
+        input: query,
+        languageCode: 'en',
+        regionCode: 'GB',
+        includedRegionCodes: ['gb'],
+        includeQueryPredictions: false,
+        locationRestriction: {
+          rectangle: {
+            low: { latitude: 51.2868, longitude: -0.5103 },
+            high: { latitude: 51.6919, longitude: 0.334 },
+          },
+        },
+      }),
+    })
+    if (!response.ok) {
+      console.error('[search] suggest', response.status)
+      throw new Error('suggest_failed')
+    }
+    const body = (await response.json()) as {
+      suggestions?: {
+        placePrediction?: {
+          placeId?: string
+          text?: { text?: string }
+          structuredFormat?: { mainText?: { text?: string }; secondaryText?: { text?: string } }
+        }
+      }[]
+    }
+    const seen = new Set<string>()
+    const suggestions: AddressSuggestion[] = []
+    for (const item of body.suggestions ?? []) {
+      const prediction = item.placePrediction
+      const id = prediction?.placeId?.trim()
+      const label = prediction?.text?.text?.trim()
+      if (!id || !label || seen.has(id)) continue
+      seen.add(id)
+      suggestions.push({
+        placeId: id,
+        label,
+        mainText: prediction?.structuredFormat?.mainText?.text?.trim() || label,
+        secondaryText: prediction?.structuredFormat?.secondaryText?.text?.trim() || 'London',
+      })
+      if (suggestions.length === 5) break
+    }
+    return suggestions
+    })
+  } catch (error) {
+    if (error instanceof SearchError) throw error
+    return []
+  }
+}
+
+async function geocodeByPlaceId(placeId: string, apiKey: string): Promise<GeocodeResult[]> {
+  return cached(`pid:${placeId}`, 12 * 60 * 60 * 1000, async () => {
+    const url = new URL('https://maps.googleapis.com/maps/api/geocode/json')
+    url.searchParams.set('place_id', placeId)
+    url.searchParams.set('key', apiKey)
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) })
+    if (!response.ok) throw googleFailure(response.status)
+    const body = (await response.json()) as { status?: string; error_message?: string; results?: GeocodeResult[] }
+    if (body.status === 'OK' || body.status === 'ZERO_RESULTS') return body.results ?? []
+    throw geocodeStatus(body.status, body.error_message)
   })
 }
 
@@ -413,6 +509,14 @@ function googleFailure(status: number) {
   console.error('[search] google http', status)
   if (status === 429) return new SearchError({ error: 'rate_limit', message: 'Google’s quota was reached. Try again shortly.' })
   return new SearchError({ error: 'upstream', message: 'Address lookup failed. Try again.' })
+}
+
+function allowSuggest() {
+  const now = Date.now()
+  while (suggestHits.length > 0 && now - suggestHits[0] > 60_000) suggestHits.shift()
+  if (suggestHits.length >= 90) return false
+  suggestHits.push(now)
+  return true
 }
 
 function allowSearch() {

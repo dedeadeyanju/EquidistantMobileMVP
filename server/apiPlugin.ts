@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
-import { SearchError, searchPlaces } from './search'
+import { SearchError, searchPlaces, suggestAddresses } from './search'
 
 export function equidistantApi(mode: string): Plugin {
   const attach = (server: ViteDevServer | PreviewServer) => {
     server.middlewares.use((req, res, next) => {
       const path = req.url?.split('?')[0]
-      if (path !== '/api/search') return next()
-      void handle(req, res, mode).catch((error) => {
+      if (path !== '/api/search' && path !== '/api/suggest') return next()
+      const task = path === '/api/suggest' ? handleSuggest(req, res, mode) : handle(req, res, mode)
+      void task.catch((error) => {
         console.error('[search] plugin', error instanceof Error ? error.name : 'error')
         send(res, 500, { error: 'upstream', message: 'Something went wrong. Try again.' })
       })
@@ -68,6 +69,26 @@ function endpoint(value: unknown) {
     label: typeof record.label === 'string' ? record.label : undefined,
     lat: typeof record.lat === 'number' ? record.lat : undefined,
     lng: typeof record.lng === 'number' ? record.lng : undefined,
+    placeId: typeof record.placeId === 'string' ? record.placeId : undefined,
+  }
+}
+
+async function handleSuggest(req: IncomingMessage, res: ServerResponse, mode: string) {
+  if (req.method !== 'GET') {
+    send(res, 405, { error: 'invalid', message: 'Use GET.' })
+    return
+  }
+  const query = new URL(req.url || '/', 'http://localhost').searchParams.get('q') || ''
+  const env = loadEnv(mode, process.cwd(), '')
+  try {
+    const suggestions = await suggestAddresses(query, env.GOOGLE_MAPS_API_KEY || '')
+    send(res, 200, { suggestions })
+  } catch (error) {
+    if (error instanceof SearchError) {
+      send(res, error.failure.error === 'config' ? 500 : 502, error.failure)
+      return
+    }
+    throw error
   }
 }
 
