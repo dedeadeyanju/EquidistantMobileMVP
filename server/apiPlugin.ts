@@ -37,18 +37,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, mode: string) {
   }
 
   const payload = body && typeof body === 'object' ? (body as { from?: unknown; to?: unknown }) : {}
-  const env = loadEnv(mode, process.cwd(), '')
+  const env = credentials(mode)
   try {
     const result = await searchPlaces(
       {
         from: endpoint(payload.from),
         to: endpoint(payload.to),
       },
-      {
-        googleMapsApiKey: env.GOOGLE_MAPS_API_KEY || '',
-        tflAppId: env.TFL_APP_ID || '',
-        tflAppKey: env.TFL_APP_KEY || '',
-      },
+      env,
     )
     send(res, 200, result)
   } catch (error) {
@@ -79,9 +75,9 @@ async function handleSuggest(req: IncomingMessage, res: ServerResponse, mode: st
     return
   }
   const query = new URL(req.url || '/', 'http://localhost').searchParams.get('q') || ''
-  const env = loadEnv(mode, process.cwd(), '')
+  const env = credentials(mode)
   try {
-    const suggestions = await suggestAddresses(query, env.GOOGLE_MAPS_API_KEY || '')
+    const suggestions = await suggestAddresses(query, env.googleMapsApiKey)
     send(res, 200, { suggestions })
   } catch (error) {
     if (error instanceof SearchError) {
@@ -89,6 +85,15 @@ async function handleSuggest(req: IncomingMessage, res: ServerResponse, mode: st
       return
     }
     throw error
+  }
+}
+
+function credentials(mode: string) {
+  const file = loadEnv(mode, process.cwd(), '')
+  return {
+    googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || file.GOOGLE_MAPS_API_KEY || '',
+    tflAppId: process.env.TFL_APP_ID || file.TFL_APP_ID || '',
+    tflAppKey: process.env.TFL_APP_KEY || file.TFL_APP_KEY || '',
   }
 }
 
