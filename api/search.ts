@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { apiKeysFromEnv, handleSearch } from '../server/httpApi'
+import { apiKeysFromEnv, handleSearch } from '../server/httpApi.js'
 
 export const maxDuration = 10
 

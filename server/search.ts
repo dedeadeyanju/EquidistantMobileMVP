@@ -1,5 +1,5 @@
 import type { AddressSuggestion, LatLng, PlaceCandidate, SearchFailure, SearchSuccess, Venue, VenueCategory } from '../src/searchTypes'
-import { createLimiter, formatMiles, inLondonBbox, londonDeparture, midpoint, milesBetween } from './geo'
+import { createLimiter, formatMiles, inLondonBbox, londonDeparture, midpoint, milesBetween } from './geo.js'
 
 export type ApiKeys = {
   googleMapsApiKey: string

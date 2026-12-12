@@ -1,5 +1,5 @@
 import { loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
-import { handleSearch, handleSuggest } from './httpApi'
+import { handleSearch, handleSuggest } from './httpApi.js'
 
 export function equidistantApi(mode: string): Plugin {
   const attach = (server: ViteDevServer | PreviewServer) => {

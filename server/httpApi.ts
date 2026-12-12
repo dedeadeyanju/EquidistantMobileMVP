@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { SearchError, searchPlaces, suggestAddresses, type ApiKeys } from './search'
+import { SearchError, searchPlaces, suggestAddresses, type ApiKeys } from './search.js'
 
 export function apiKeysFromEnv(): ApiKeys {
   return {
